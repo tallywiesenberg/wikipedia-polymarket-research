@@ -215,7 +215,7 @@ def get_event_slugs_paginated(keyword=None, pages=10, limit=100):
             "offset": page * limit,
             "active": "true",
             "closed": "false",
-            "order": "volume_24hr",
+            "order": "volume24hr",
             "ascending": "false",
         }
 
@@ -231,7 +231,7 @@ def get_event_slugs_paginated(keyword=None, pages=10, limit=100):
                 results.append({
                     "slug": slug,
                     "title": title,
-                    "volume_24hr": event.get("volume24hr"),
+                    "volume24hr": event.get("volume24hr"),
                     "volume": event.get("volume"),
                     "liquidity": event.get("liquidity"),
                     "active": event.get("active"),
