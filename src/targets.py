@@ -51,7 +51,7 @@ def add_directional_targets(
         returns = out.groupby(market_col)[price_col].diff()
 
         out[f"future_volatility_{h}h"] = returns.groupby(out[market_col]).transform(
-            lambda s: s.shift(-h + 1).rolling(h).std()
+            lambda s: s.shift(-h).rolling(h).std()
         )
 
         # If future price is missing, target should also be missing

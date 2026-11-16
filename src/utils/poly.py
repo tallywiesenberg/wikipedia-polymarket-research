@@ -65,7 +65,11 @@ def extract_market_tokens(event: dict) -> list[dict]:
 
     return rows
 
-def get_yes_token_from_event(event: dict, market_question_contains: str | None = None) -> tuple[str, str]:
+def get_yes_token_from_event(
+    event: dict,
+    market_question_contains: str | None = None,
+) -> tuple[str, str]:
+
     markets = extract_market_tokens(event)
 
     if market_question_contains:
@@ -74,17 +78,19 @@ def get_yes_token_from_event(event: dict, market_question_contains: str | None =
             m for m in markets
             if needle in (m["market_question"] or "").lower()
         ]
-        if not markets:
-            raise ValueError(
-                f"No market question matched substring: {market_question_contains!r}"
-            )
 
-    for m in markets:
-        token_map = m["token_map"]
-        if "Yes" in token_map:
-            return token_map["Yes"], m["market_question"]
+    for market in markets:
+        token_map = {
+            str(outcome).strip().lower(): token_id
+            for outcome, token_id in market["token_map"].items()
+        }
 
-    raise ValueError("No 'Yes' token found in selected markets.")
+        if set(token_map) == {"yes", "no"}:
+            return token_map["yes"], market["market_question"]
+
+    raise ValueError(
+        f"No binary Yes/No market found in event: {event.get('slug')}"
+    )
 
 def fetch_price_history_window(
     token_id: str,
