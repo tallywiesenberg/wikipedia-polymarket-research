@@ -4,11 +4,10 @@ import pandas as pd
 import requests
 
 GAMMA = "https://gamma-api.polymarket.com"
-CLOB = "https://clob.polymarket.com"
+DATA_API = "https://data-api.polymarket.com"
 
-HEADERS = {
-    "User-Agent": "research-script/0.1 (you@example.com)"
-}
+HEADERS = {"User-Agent": "research-script/0.1 (you@example.com)"}
+
 
 def _maybe_json_load(value):
     if isinstance(value, str):
@@ -17,6 +16,7 @@ def _maybe_json_load(value):
         except json.JSONDecodeError:
             return value
     return value
+
 
 def fetch_event_by_slug(slug: str, headers: dict | None = None) -> dict:
     headers = headers or HEADERS
@@ -39,103 +39,158 @@ def fetch_event_by_slug(slug: str, headers: dict | None = None) -> dict:
 
     return data
 
-def extract_market_tokens(event: dict) -> list[dict]:
-    rows = []
 
+def _market_tokens(event):
     for market in event.get("markets", []):
         outcomes = _maybe_json_load(market.get("outcomes"))
         clob_ids = _maybe_json_load(market.get("clobTokenIds"))
 
-        if not outcomes or not clob_ids:
+        if not isinstance(outcomes, list) or not isinstance(clob_ids, list):
             continue
-        if len(outcomes) != len(clob_ids):
+        if not outcomes or len(outcomes) != len(clob_ids):
             continue
 
-        token_map = dict(zip(outcomes, clob_ids))
-        rows.append(
-            {
-                "market_question": market.get("question"),
-                "market_slug": market.get("slug"),
-                "token_map": token_map,
-            }
-        )
+        yield market, outcomes, clob_ids
 
+
+def extract_market_tokens(event: dict) -> list[dict]:
+    rows = [
+        {
+            "market_question": market.get("question"),
+            "market_slug": market.get("slug"),
+            "token_map": dict(zip(outcomes, ids)),
+        }
+        for market, outcomes, ids in _market_tokens(event)
+    ]
     if not rows:
         raise ValueError("No markets with token IDs found in event.")
 
     return rows
 
+
+def find_yes_market(event: dict, question_contains: str | None = None):
+    """Return the first binary market and its normalized outcome tokens."""
+    needle = (question_contains or "").casefold()
+    for market, outcomes, ids in _market_tokens(event):
+        if (
+            len(outcomes) != 2
+            or needle not in (market.get("question") or "").casefold()
+        ):
+            continue
+        tokens = {
+            str(outcome).strip().lower(): token for outcome, token in zip(outcomes, ids)
+        }
+        if tokens.keys() == {"yes", "no"}:
+            return market, tokens
+
+    raise ValueError(f"No binary Yes/No market found in event: {event.get('slug')}")
+
+
 def get_yes_token_from_event(
     event: dict,
     market_question_contains: str | None = None,
 ) -> tuple[str, str]:
+    market, tokens = find_yes_market(event, market_question_contains)
+    return tokens["yes"], market.get("question")
 
-    markets = extract_market_tokens(event)
 
-    if market_question_contains:
-        needle = market_question_contains.lower()
-        markets = [
-            m for m in markets
-            if needle in (m["market_question"] or "").lower()
-        ]
-
-    for market in markets:
-        token_map = {
-            str(outcome).strip().lower(): token_id
-            for outcome, token_id in market["token_map"].items()
+def resolve_yes_tokens(slug: str, market_question_contains: str | None = None) -> list[dict]:
+    """Resolve every binary Yes/No market in an event and return its Yes token."""
+    event = fetch_event_by_slug(slug)
+    needle = (market_question_contains or "").casefold()
+    rows = []
+    for market, outcomes, ids in _market_tokens(event):
+        if len(outcomes) != 2:
+            continue
+        question = str(market.get("question") or "")
+        if needle and needle not in question.casefold():
+            continue
+        tokens = {
+            str(outcome).strip().lower(): str(token)
+            for outcome, token in zip(outcomes, ids)
         }
+        if set(tokens) != {"yes", "no"} or tokens["yes"] == tokens["no"]:
+            continue
+        rows.append(
+            {
+                "market_slug": str(market.get("slug") or slug),
+                "market_question": question,
+                "condition_id": str(market.get("conditionId") or "").lower(),
+                "yes_token_id": tokens["yes"],
+                "no_token_id": tokens["no"],
+            }
+        )
+    if not rows:
+        raise ValueError(
+            f"No binary Yes/No markets found for slug '{slug}'"
+            + (f" matching '{market_question_contains}'" if market_question_contains else "")
+            + "."
+        )
+    return rows
 
-        if set(token_map) == {"yes", "no"}:
-            return token_map["yes"], market["market_question"]
-
-    raise ValueError(
-        f"No binary Yes/No market found in event: {event.get('slug')}"
-    )
 
 def fetch_price_history_window(
     token_id: str,
     start_ts: int,
     end_ts: int,
-    interval: str = "1h",
     fidelity: int = 60,
     headers: dict | None = None,
 ) -> pd.DataFrame:
     headers = headers or HEADERS
+    if not 1 <= fidelity <= 1440:
+        raise ValueError("fidelity must be between 1 and 1440 minutes.")
+    if end_ts < start_ts:
+        raise ValueError("end_ts must be greater than or equal to start_ts.")
 
-    resp = requests.get(
-        f"{CLOB}/prices-history",
-        params={
-            "market": token_id,
-            "startTs": start_ts,
-            "endTs": end_ts,
-            "interval": interval,
-            "fidelity": fidelity,
-        },
-        headers=headers,
-        timeout=20,
+    points = []
+    max_window = 15 * 86400
+    for start in range(start_ts, end_ts, max_window):
+        params = {
+            "token_id": token_id,
+            "start": start,
+            "end": min(start + max_window, end_ts),
+            "bucket_seconds": fidelity * 60,
+        }
+        seen_cursors = set()
+        while True:
+            response = requests.get(
+                f"{DATA_API}/v2/prices-history",
+                params=params,
+                headers=headers,
+                timeout=20,
+            )
+            response.raise_for_status()
+            page = response.json()
+            points.extend(page["data"])
+            cursor = page["pagination"].get("next_cursor")
+            if not cursor:
+                break
+            if cursor in seen_cursors:
+                raise ValueError("Polymarket repeated a price-history cursor.")
+            seen_cursors.add(cursor)
+            params["cursor"] = cursor
+
+    df = pd.DataFrame(points, columns=["timestamp", "price"])
+    df["timestamp"] = pd.to_datetime(df["timestamp"], unit="s", utc=True)
+    df["price"] = pd.to_numeric(df["price"]).astype(float)
+    return (
+        df.drop_duplicates("timestamp", keep="last")
+        .sort_values("timestamp")
+        .reset_index(drop=True)
     )
-    resp.raise_for_status()
-    data = resp.json()
 
-    history = data.get("history", [])
-    df = pd.DataFrame(history)
-
-    if df.empty:
-        return df
-
-    df["timestamp"] = pd.to_datetime(df["t"], unit="s", utc=True)
-    df = df.rename(columns={"p": "price"}).sort_values("timestamp")
-    return df[["timestamp", "price"]]
 
 def fetch_price_history_paginated(
     token_id: str,
     days: int = 30,
     chunk_days: int = 7,
-    interval: str = "1h",
     fidelity: int = 60,
     headers: dict | None = None,
 ) -> pd.DataFrame:
     headers = headers or HEADERS
+
+    if chunk_days <= 0:
+        raise ValueError("chunk_days must be positive.")
 
     end_dt = datetime.now(timezone.utc)
     start_dt = end_dt - timedelta(days=days)
@@ -150,7 +205,6 @@ def fetch_price_history_paginated(
             token_id=token_id,
             start_ts=int(chunk_start.timestamp()),
             end_ts=int(chunk_end.timestamp()),
-            interval=interval,
             fidelity=fidelity,
             headers=headers,
         )
@@ -172,11 +226,11 @@ def fetch_price_history_paginated(
     )
     return out
 
+
 def get_price_series_from_slug(
     slug: str,
     days: int = 30,
     chunk_days: int = 7,
-    interval: str = "1h",
     fidelity: int = 60,
     market_question_contains: str | None = None,
     headers: dict | None = None,
@@ -193,7 +247,6 @@ def get_price_series_from_slug(
         token_id=token_id,
         days=days,
         chunk_days=chunk_days,
-        interval=interval,
         fidelity=fidelity,
         headers=headers,
     )
@@ -207,12 +260,9 @@ def get_price_series_from_slug(
 
     return df, meta
 
-import requests
-
-import requests
 
 def get_event_slugs_paginated(keyword=None, pages=10, limit=100):
-    url = "https://gamma-api.polymarket.com/events"
+    url = f"{GAMMA}/events"
     results = []
 
     for page in range(pages):
@@ -234,14 +284,16 @@ def get_event_slugs_paginated(keyword=None, pages=10, limit=100):
             slug = event.get("slug", "")
 
             if keyword is None or keyword.lower() in title.lower():
-                results.append({
-                    "slug": slug,
-                    "title": title,
-                    "volume24hr": event.get("volume24hr"),
-                    "volume": event.get("volume"),
-                    "liquidity": event.get("liquidity"),
-                    "active": event.get("active"),
-                    "closed": event.get("closed"),
-                })
+                results.append(
+                    {
+                        "slug": slug,
+                        "title": title,
+                        "volume24hr": event.get("volume24hr"),
+                        "volume": event.get("volume"),
+                        "liquidity": event.get("liquidity"),
+                        "active": event.get("active"),
+                        "closed": event.get("closed"),
+                    }
+                )
 
     return results
