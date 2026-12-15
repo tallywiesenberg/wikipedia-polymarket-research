@@ -41,20 +41,20 @@ def add_directional_targets(
         future_price = g[price_col].shift(-h)
         ret = future_price - out[price_col]
 
-        out[f"price_fwd_{h}h"] = future_price
-        out[f"ret_fwd_{h}h"] = ret
-        out[f"dir_fwd_{h}h"] = np.select(
+        out[f"price_fwd_{h}min"] = future_price
+        out[f"ret_fwd_{h}min"] = ret
+        out[f"dir_fwd_{h}min"] = np.select(
             [ret > theta, ret < -theta],
             [1, -1],
             default=0,
         )
         returns = out.groupby(market_col)[price_col].diff()
 
-        out[f"future_volatility_{h}h"] = returns.groupby(out[market_col]).transform(
+        out[f"future_volatility_{h}min"] = returns.groupby(out[market_col]).transform(
             lambda s: s.shift(-h).rolling(h).std()
         )
 
         # If future price is missing, target should also be missing
-        out.loc[future_price.isna(), f"dir_fwd_{h}h"] = np.nan
+        out.loc[future_price.isna(), f"dir_fwd_{h}min"] = np.nan
 
     return out

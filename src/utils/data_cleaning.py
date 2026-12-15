@@ -1,7 +1,7 @@
 import pandas as pd
 
 
-def validate_and_resample_panel(panel_df, freq="1h"):
+def validate_and_resample_panel(panel_df, freq="1min"):
     panel_df = panel_df.copy()
     panel_df["timestamp"] = pd.to_datetime(panel_df["timestamp"], utc=True)
 

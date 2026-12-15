@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from .poly import fetch_event_by_slug, find_yes_market
 from .poly_trades import (
     aggregate_fills,
     get_json,
@@ -273,3 +274,57 @@ def compare_hourly(bars_hourly, legacy, label="right"):
         "max_absolute_difference": merged.abs_difference.max(),
     }
     return merged, pd.Series(stats, name="hourly_comparison")
+
+
+def get_trade_bars_from_slug(
+    slug,
+    start,
+    end,
+    cache_root,
+    frequency="1h",
+    market_question_contains=None,
+    *,
+    overlap="1h",
+    safety_lag="1h",
+    max_pages=250,
+    request=get_json,
+    now=None,
+):
+    """Resolve an event's Yes token and return cached, trade-derived bars."""
+    event = fetch_event_by_slug(slug)
+    market, tokens = find_yes_market(event, market_question_contains)
+    token = resolve_token(str(tokens["yes"]), request=request)
+
+    market_condition = str(market.get("conditionId") or "").lower()
+    if market_condition and token["condition_id"].lower() != market_condition:
+        raise ValueError("Resolved token condition differs from the event market.")
+
+    trades, coverage, pages = update_cache(
+        token,
+        start,
+        end,
+        cache_root,
+        overlap=overlap,
+        safety_lag=safety_lag,
+        request=request,
+        max_pages=max_pages,
+        now=now,
+    )
+    bars = make_bars(
+        trades,
+        coverage,
+        start,
+        end,
+        frequency,
+        market_slug=slug,
+    )
+    return bars, {
+        "event_title": event.get("title"),
+        "event_slug": event.get("slug") or slug,
+        "market_slug": market.get("slug") or slug,
+        "market_question": market.get("question"),
+        "yes_token_id": token["token_id"],
+        "pages_downloaded": pages,
+        "coverage_start": coverage["start"],
+        "coverage_end": coverage["end"],
+    }

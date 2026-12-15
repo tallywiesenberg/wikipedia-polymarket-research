@@ -1,7 +1,7 @@
 import numpy as np
 
 
-def add_exp_lag_features(df, feature_cols, taus=(2, 12), L=24, time_col="timestamp"):
+def add_exp_lag_features(df, feature_cols, taus=(2, 12), L=60, time_col="timestamp"):
     """
     Add exponentially weighted lagged features to a dataframe.
     
@@ -14,7 +14,7 @@ def add_exp_lag_features(df, feature_cols, taus=(2, 12), L=24, time_col="timesta
     taus : tuple
         Time constants for exponential weights. Default is (2, 12).
     L : int
-        Lookback window size. Default is 24.
+        Lookback window size. Default is 60.
     time_col : str
         Name of the timestamp column. Default is "timestamp".
     
@@ -37,7 +37,7 @@ def add_exp_lag_features(df, feature_cols, taus=(2, 12), L=24, time_col="timesta
     return df
 
 
-def add_time_lag_features(df, feature_cols=None, L=24, time_col="timestamp"):
+def add_time_lag_features(df, feature_cols=None, L=60, time_col="timestamp"):
     """
     Add simple lagged values for datetime or timedelta features.
 
@@ -49,7 +49,7 @@ def add_time_lag_features(df, feature_cols=None, L=24, time_col="timestamp"):
         Column names to create lagged features for. If None, all time-based
         columns are used.
     L : int
-        Number of lag steps to create. Default is 24.
+        Number of lag steps to create. Default is 60.
     time_col : str
         Name of the timestamp column. Default is "timestamp".
 
