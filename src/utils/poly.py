@@ -94,7 +94,9 @@ def get_yes_token_from_event(
     return tokens["yes"], market.get("question")
 
 
-def resolve_yes_tokens(slug: str, market_question_contains: str | None = None) -> list[dict]:
+def resolve_yes_tokens(
+    slug: str, market_question_contains: str | None = None
+) -> list[dict]:
     """Resolve every binary Yes/No market in an event and return its Yes token."""
     event = fetch_event_by_slug(slug)
     needle = (market_question_contains or "").casefold()
@@ -123,7 +125,11 @@ def resolve_yes_tokens(slug: str, market_question_contains: str | None = None) -
     if not rows:
         raise ValueError(
             f"No binary Yes/No markets found for slug '{slug}'"
-            + (f" matching '{market_question_contains}'" if market_question_contains else "")
+            + (
+                f" matching '{market_question_contains}'"
+                if market_question_contains
+                else ""
+            )
             + "."
         )
     return rows
@@ -269,8 +275,6 @@ def get_event_slugs_paginated(keyword=None, pages=10, limit=100):
         params = {
             "limit": limit,
             "offset": page * limit,
-            "active": "true",
-            "closed": "false",
             "order": "volume24hr",
             "ascending": "false",
         }
@@ -291,8 +295,6 @@ def get_event_slugs_paginated(keyword=None, pages=10, limit=100):
                         "volume24hr": event.get("volume24hr"),
                         "volume": event.get("volume"),
                         "liquidity": event.get("liquidity"),
-                        "active": event.get("active"),
-                        "closed": event.get("closed"),
                     }
                 )
 
